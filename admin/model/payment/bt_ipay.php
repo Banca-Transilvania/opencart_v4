@@ -544,8 +544,6 @@ class BtIpay extends Model
 
         $json = curl_exec($curl);
 
-        curl_close($curl);
-
         return is_string($json) ? $json : null;
     }
 
