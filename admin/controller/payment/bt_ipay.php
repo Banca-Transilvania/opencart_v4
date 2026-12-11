@@ -91,6 +91,10 @@ class BtIpay extends Controller
 	 */
 	public function capture()
 	{
+		$denied = $this->permissionError();
+		if (is_array($denied)) {
+			return $this->json($denied);
+		}
 		$error = $this->validateFormWithAmount();
 		if (is_array($error)) {
 			return $this->json($error);
@@ -115,6 +119,10 @@ class BtIpay extends Controller
 	 */
 	public function refund()
 	{
+		$denied = $this->permissionError();
+		if (is_array($denied)) {
+			return $this->json($denied);
+		}
 		$error = $this->validateFormWithAmount("invalid_refund_amount");
 		if (is_array($error)) {
 			return $this->json($error);
@@ -138,6 +146,10 @@ class BtIpay extends Controller
 	 */
 	public function cancel()
 	{
+		$denied = $this->permissionError();
+		if (is_array($denied)) {
+			return $this->json($denied);
+		}
 
 		if (!$this->isOrderNumberValid()) {
 			return $this->json(["error" => true, "message" => $this->language->get('invalid_order_id')]);
@@ -174,6 +186,15 @@ class BtIpay extends Controller
 			return ['error' => true, 'message' => $this->language->get($amountMessage)];
 		}
 
+		return null;
+	}
+
+	private function permissionError(): ?array
+	{
+		$this->load->language('extension/ipay_opencart/payment/bt_ipay');
+		if (!$this->user->hasPermission('modify', 'sale/order')) {
+			return ["error" => true, "message" => $this->language->get('error_action_permission')];
+		}
 		return null;
 	}
 

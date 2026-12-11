@@ -76,8 +76,8 @@ class Bt_Ipay
                         new Payload(
                             $order, 
                             $returnUrl,
-                            $paymentModel->getOrderTotal(),
-                            $paymentModel->getCurrency(),
+                            $paymentModel->getOrderTotal($orderId),
+                            $paymentModel->getOrderCurrency($orderId),
                             $this->getCof($post, $customer, $paymentModel),
                             $config->getValue('description')
                         ),
@@ -322,12 +322,15 @@ class Bt_Ipay
 
 
     private function getJWT($paymentModel): \stdClass {
-		return JWT::decode(
-			file_get_contents( 'php://input' ),
-			JWT::urlsafeB64Decode(
-				Encrypt::decrypt($paymentModel->getConfig('callbackKey'))
-			)
+		$key = JWT::urlsafeB64Decode(
+			Encrypt::decrypt($paymentModel->getConfig('callbackKey'))
 		);
+
+		if (!is_string($key) || $key === '') {
+			throw new \Exception('Callback key is not configured');
+		}
+
+		return JWT::decode(file_get_contents( 'php://input' ), $key);
 	}
 
     private function getCof(
