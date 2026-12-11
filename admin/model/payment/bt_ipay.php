@@ -10,6 +10,12 @@ class BtIpay extends Model
 
     protected const FRONTEND_FLASH = "bt_ipay_frontend_flash";
     protected const ACCOUNT_COF_LISTENER_NAME = "bt_ipay_cof_display";
+    protected const EVENT_TRIGGERS = [
+        self::ACCOUNT_COF_LISTENER_NAME => 'catalog/controller/extension/opencart/module/account/after',
+        self::FRONTEND_FLASH => 'catalog/view/common/success/before',
+    ];
+    protected const SEEN_VERSION_CODE = 'bt_ipay_upgrade';
+    protected const SEEN_VERSION_KEY = 'bt_ipay_upgrade_oc_version';
     public const CONFIG_KEY = "payment_bt_ipay";
     protected const TABLE_PAYMENTS = 'bt_ipay_payments';
     protected const TABLE_CARDS = 'bt_ipay_cards';
@@ -42,6 +48,8 @@ class BtIpay extends Model
     public function uninstall()
     {
         $this->removeEvents();
+        $this->load->model('setting/setting');
+        $this->model_setting_setting->deleteSetting(self::SEEN_VERSION_CODE);
     }
 
     /**
@@ -160,7 +168,7 @@ class BtIpay extends Model
             [
                 'code' => self::ACCOUNT_COF_LISTENER_NAME,
                 'description' => '',
-                'trigger' => 'catalog/controller/extension/opencart/module/account/after',
+                'trigger' => self::EVENT_TRIGGERS[self::ACCOUNT_COF_LISTENER_NAME],
                 'action' => 'extension/ipay_opencart/payment/bt_ipay.render_cof',
                 'status' => 1,
                 'sort_order' => 1
@@ -170,12 +178,41 @@ class BtIpay extends Model
             [
                 'code' => self::FRONTEND_FLASH,
                 'description' => '',
-                'trigger' => 'catalog/view/common/success/before',
+                'trigger' => self::EVENT_TRIGGERS[self::FRONTEND_FLASH],
                 'action' => 'extension/ipay_opencart/payment/bt_ipay.render_flash',
                 'status' => 1,
                 'sort_order' => 1
             ]
         );
+    }
+
+    /**
+     * Restore the event triggers that the OpenCart upgrader rewrites.
+     */
+    public function repairEvents(): void
+    {
+        foreach (self::EVENT_TRIGGERS as $code => $trigger) {
+            $this->db->query(
+                "UPDATE `" . DB_PREFIX . "event` SET `trigger` = '" . $this->db->escape($trigger) .
+                "' WHERE `code` = '" . $this->db->escape($code) .
+                "' AND `trigger` <> '" . $this->db->escape($trigger) . "'"
+            );
+        }
+
+        if ($this->config->get(self::SEEN_VERSION_KEY) !== VERSION) {
+            $this->load->model('setting/setting');
+            $this->model_setting_setting->editSetting(self::SEEN_VERSION_CODE, [self::SEEN_VERSION_KEY => VERSION]);
+        }
+    }
+
+    /**
+     * Run repairEvents once per OpenCart version.
+     */
+    public function repairEventsAfterUpgrade(): void
+    {
+        if ($this->config->get(self::SEEN_VERSION_KEY) !== VERSION) {
+            $this->repairEvents();
+        }
     }
 
     /**

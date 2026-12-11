@@ -38,6 +38,7 @@ class BtIpay extends Controller
 	{
 		$this->load->language('extension/ipay_opencart/payment/bt_ipay');
 		$this->getLib();
+		$this->model()->repairEventsAfterUpgrade();
 		$orderId = $this->request->get['order_id'] ?? null;
 		if (!is_scalar($orderId) || intval($orderId) <= 0) {
 			return;
@@ -196,6 +197,7 @@ class BtIpay extends Controller
 	public function index()
 	{
 		$this->getLib();
+		$this->model()->repairEvents();
 		$this->load->language('extension/ipay_opencart/payment/bt_ipay');
 
 		$this->document->setTitle($this->language->get('heading_title'));
