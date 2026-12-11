@@ -31,6 +31,19 @@ class ReturnHandler
     public function handle(DetailResponse $response)
     {
         $this->updatePayment($response);
+
+        if (
+            $this->paymentAccepted($response) &&
+            !$this->statusService->coversOrderTotal($response->getRegisteredAmount())
+        ) {
+            $this->statusService->addMessage(
+                new Message("amount_mismatch", [$this->ipayId, number_format($response->getRegisteredAmount(), 2, '.', '')])
+            );
+            throw new PaymentErrorException(
+                $this->statusService->translateMessage(new Message("amount_mismatch_customer"))
+            );
+        }
+
         $message = new Message("received_payment_with_error", [$this->getErrorMessage($response)]);
         if ($this->paymentAccepted($response)) {
             $this->updateCardData($response);

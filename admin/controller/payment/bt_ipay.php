@@ -9,7 +9,7 @@ use Opencart\System\Engine\Controller;
 class BtIpay extends Controller
 {
 
-	public const BT_IPAY_VERSION = "1.0.4";
+	public const BT_IPAY_VERSION = "1.0.5";
 
 	public const CONFIG_KEY = "payment_bt_ipay";
 	private $error = array();
@@ -38,6 +38,7 @@ class BtIpay extends Controller
 	{
 		$this->load->language('extension/ipay_opencart/payment/bt_ipay');
 		$this->getLib();
+		$this->model()->repairEventsAfterUpgrade();
 		$orderId = $this->request->get['order_id'] ?? null;
 		if (!is_scalar($orderId) || intval($orderId) <= 0) {
 			return;
@@ -90,6 +91,10 @@ class BtIpay extends Controller
 	 */
 	public function capture()
 	{
+		$denied = $this->permissionError();
+		if (is_array($denied)) {
+			return $this->json($denied);
+		}
 		$error = $this->validateFormWithAmount();
 		if (is_array($error)) {
 			return $this->json($error);
@@ -114,6 +119,10 @@ class BtIpay extends Controller
 	 */
 	public function refund()
 	{
+		$denied = $this->permissionError();
+		if (is_array($denied)) {
+			return $this->json($denied);
+		}
 		$error = $this->validateFormWithAmount("invalid_refund_amount");
 		if (is_array($error)) {
 			return $this->json($error);
@@ -137,6 +146,10 @@ class BtIpay extends Controller
 	 */
 	public function cancel()
 	{
+		$denied = $this->permissionError();
+		if (is_array($denied)) {
+			return $this->json($denied);
+		}
 
 		if (!$this->isOrderNumberValid()) {
 			return $this->json(["error" => true, "message" => $this->language->get('invalid_order_id')]);
@@ -176,6 +189,15 @@ class BtIpay extends Controller
 		return null;
 	}
 
+	private function permissionError(): ?array
+	{
+		$this->load->language('extension/ipay_opencart/payment/bt_ipay');
+		if (!$this->user->hasPermission('modify', 'sale/order')) {
+			return ["error" => true, "message" => $this->language->get('error_action_permission')];
+		}
+		return null;
+	}
+
 	private function isAmountValid()
 	{
 		return isset($this->request->post['bt-ipay-amount']) &&
@@ -196,6 +218,7 @@ class BtIpay extends Controller
 	public function index()
 	{
 		$this->getLib();
+		$this->model()->repairEvents();
 		$this->load->language('extension/ipay_opencart/payment/bt_ipay');
 
 		$this->document->setTitle($this->language->get('heading_title'));
