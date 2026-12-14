@@ -15,5 +15,7 @@ return [
     'updated_loy_status_via_callback' => 'Received loy status: `%s` via callback',
     'insufficient_funds' => 'Insufficient funds.',
     'could_not_save_card' =>  'Could not save card - %s',
-    'missing_address_information' => 'Missing address information, please contact the site administrator'
+    'missing_address_information' => 'Missing address information, please contact the site administrator',
+    'amount_mismatch' => 'Payment %s is for %s, which is less than the order total. The order status was not changed. Check the payment before you ship.',
+    'amount_mismatch_customer' => 'The paid amount does not match the order total. Please contact the store.'
 ];

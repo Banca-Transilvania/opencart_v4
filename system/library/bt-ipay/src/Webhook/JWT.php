@@ -73,7 +73,10 @@ class JWT
             if (empty($header->alg)) {
                 throw new DomainException('Empty algorithm');
             }
-            if ($sig != JWT::sign("$headb64.$payloadb64", $key, $header->alg)) {
+            if (!is_string($key) || $key === '') {
+                throw new DomainException('Empty key');
+            }
+            if (!hash_equals(JWT::sign("$headb64.$payloadb64", $key, $header->alg), (string) $sig)) {
                 throw new UnexpectedValueException('Signature verification failed');
             }
         }

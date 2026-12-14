@@ -128,6 +128,6 @@ class Client
      */
     private function getClient(): IPayClient
     {
-        return new IPayClient($this->config->getSdkAuth());
+        return new IPayClient($this->config->getSdkAuth(), null, new NullLogger());
     }
 }

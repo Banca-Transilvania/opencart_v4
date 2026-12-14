@@ -102,7 +102,7 @@ class Service
 		string $ipayId,
 		float $amount
 	) {
-		return $this->client->capture($ipayId, intval(round($amount,2) * 100));
+		return $this->client->capture($ipayId, (int) round(round($amount, 2) * 100));
 	}
 
 	private function getPaymentDetails(string $ipayId): DetailResponse

@@ -90,6 +90,11 @@ class StatusService
         return $this->languageService->get($message->getMessage(), $message->getParams());
     }
 
+    public function coversOrderTotal(float $registeredAmount): bool
+    {
+        return $registeredAmount >= $this->paymentModel->getOrderTotal($this->orderId) - 0.01;
+    }
+
     public function getOrderId(): int
     {
         return $this->orderId;

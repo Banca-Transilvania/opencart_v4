@@ -68,6 +68,14 @@ class DetailResponse extends Response
     }
 
     /**
+     * Amount registered for the order: card part plus loyalty part.
+     */
+    public function getRegisteredAmount(): float
+    {
+        return $this->getAmount() + $this->getLoyAmount();
+    }
+
+    /**
      * Get loy amount for combined payment(loy+currency)
      *
      * @return float

@@ -59,6 +59,7 @@ $_["label_refund_id"] = "Refund id";
 $_["label_refund_amount"] = "Refund amount";
 
 $_["invalid_order_id"] = "Invalid order id provided";
+$_["error_action_permission"] = "Permission denied, you need permission to modify orders";
 $_["invalid_capture_amount"] = "Invalid capture amount provided";
 $_["invalid_refund_amount"] = "Invalid refund amount provided";
 $_["payment_history"] = "Payment history";

@@ -35,7 +35,7 @@ class Payload
         $orderNumber = $this->getOrderAttr('order_id');
         $payload = array(
             'orderNumber' => preg_replace( '/\s+/', '_',$orderNumber . microtime(false)),
-            'amount' => intval(round($this->orderTotal, 2) * 100),
+            'amount' => (int) round(round($this->orderTotal, 2) * 100),
             'currency' => $this->currency,
             'description' => $this->getFinalDescription($orderNumber),
             'returnUrl' => $this->returnUrl,

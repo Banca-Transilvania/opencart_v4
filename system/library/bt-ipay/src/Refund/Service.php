@@ -104,7 +104,7 @@ class Service
 		string $ipayId,
 		float $amount
 	) {
-		return $this->client->refund($ipayId, intval(round($amount,2) * 100));
+		return $this->client->refund($ipayId, (int) round(round($amount, 2) * 100));
 	}
 
 	private function getPaymentDetails(string $ipayId): DetailResponse

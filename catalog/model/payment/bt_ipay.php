@@ -195,9 +195,9 @@ class BtIpay extends Model
 		return [];
 	}
 
-	public function getCardById(int $cardId): array
+	public function getCardById(int $cardId, int $customerId): array
 	{
-		$qry = $this->db->query("SELECT `ipay_id` FROM `" . DB_PREFIX . "bt_ipay_cards` WHERE `id` = '" .  $this->db->escape($cardId) . "' AND `status` = 'enabled'");
+		$qry = $this->db->query("SELECT `ipay_id` FROM `" . DB_PREFIX . "bt_ipay_cards` WHERE `id` = '" . $cardId . "' AND `customer_id` = '" . $customerId . "' AND `status` = 'enabled'");
 
 		if ($qry->num_rows > 0) {
 			return $qry->row;
@@ -369,24 +369,19 @@ class BtIpay extends Model
 		return $this->model_checkout_order->addHistory($order_id, $order_status_id, $comment);
 	}
 
-	public function getCurrency(): string
+	public function getOrderTotal(int $orderId): float
 	{
-		return $this->session->data['currency'];
-	}
+		$order = $this->getOrder($orderId);
 
-	public function getOrderTotal(): float
-	{
-		$totals = [];
-		$taxes = $this->cart->getTaxes();
-		$total = 0;
+		if (!$order || !$this->currency->has((string) $order['currency_code'])) {
+			throw new \Exception("Could not determine order total");
+		}
 
-		$this->load->model('checkout/cart');
-
-		($this->model_checkout_cart->getTotals)($totals, $taxes, $total);
-		return $this->currency->convert(
-			floatval($total),
-			$this->config->get('config_currency'),
-			$this->session->data['currency']
+		return (float) $this->currency->format(
+			(float) $order['total'],
+			$order['currency_code'],
+			(float) $order['currency_value'],
+			false
 		);
 	}
 }

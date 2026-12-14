@@ -106,11 +106,28 @@ class Handler
 		$this->updatePaymentStatus($rowIpayId, $paymentStatus, $isLoy);
 
 		$statusService = $this->getStatusService($orderId);
+		$combinedStatus = $this->getCombinedStatus($rowIpayId);
+
+		if ($this->isPaidStatus($combinedStatus)) {
+			$registered = $this->client->getPayment($rowIpayId)->getRegisteredAmount();
+			if (!$statusService->coversOrderTotal($registered)) {
+				$statusService->addMessage(
+					new Message('amount_mismatch', [$rowIpayId, number_format($registered, 2, '.', '')])
+				);
+				return;
+			}
+		}
+
 		if ($isLoy) {
 			$this->addLoyStatus($paymentStatus, $statusService);
 		}
 
-		$this->updateOrderStatus($this->getCombinedStatus($rowIpayId), $statusService);
+		$this->updateOrderStatus($combinedStatus, $statusService);
+	}
+
+	private function isPaidStatus(string $status): bool
+	{
+		return in_array($status, [StatusService::STATUS_DEPOSITED, StatusService::STATUS_APPROVED], true);
 	}
 
 	/**
