@@ -1,6 +1,7 @@
 <?php
 namespace Opencart\Admin\Model\Extension\IpayOpencart\Payment;
 
+use BtIpay\Opencart\Order\OrderLock;
 use BtIpay\Opencart\Order\StatusService;
 use BTransilvania\Api\Model\IPayStatuses;
 use Opencart\System\Engine\Model;
@@ -243,6 +244,11 @@ class BtIpay extends Model
             }, $qry->rows);
         }
         return [];
+    }
+
+    public function withOrderLock(int $orderId, callable $process)
+    {
+        return OrderLock::run($this->db, $orderId, $process);
     }
 
     public function getPaymentByOrderId(int $orderId): ?array
@@ -721,7 +727,7 @@ class BtIpay extends Model
         $totalRefunded = $this->getRefundedAmount($orderId);
         $totalCaptured = $this->getCapturedAmount($orderId);
 
-		$this->db->query("DELETE FROM `" . DB_PREFIX . "order_total` WHERE `extension` = 'ipay_opencart' AND `code` IN ('bt_ipay_total_refunded','bt_ipay_total_available')");
+		$this->db->query("DELETE FROM `" . DB_PREFIX . "order_total` WHERE `order_id` = '" . $orderId . "' AND `extension` = 'ipay_opencart' AND `code` IN ('bt_ipay_total_refunded','bt_ipay_total_available')");
 
 		$totals = [
 			[
@@ -735,7 +741,7 @@ class BtIpay extends Model
 				'extension' => 'ipay_opencart',
                 'code' => 'bt_ipay_total_available',
                 'title' => 'BT iPay Total Available to be refunded',
-                'value' => number_format($totalCaptured - $totalRefunded,2),
+                'value' => round($totalCaptured - $totalRefunded, 2),
                 'sort_order' => 16
 			]
 		];

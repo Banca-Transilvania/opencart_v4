@@ -17,58 +17,63 @@ class ReturnHandler
 
     protected StatusService $statusService;
 
+    /** @var object OpenCart Log (duck-typed: only ->write() is called) */
+    protected $logger;
+
     public function __construct(
         $paymentModel,
         StatusService $statusService,
-        string $ipayId
+        string $ipayId,
+        $logger
     ) {
         $this->paymentModel = $paymentModel;
         $this->statusService = $statusService;
         $this->ipayId = $ipayId;
+        $this->logger = $logger;
     }
 
 
-    public function handle(DetailResponse $response)
+    public function handle(DetailResponse $response, array $payment): void
     {
-        $this->updatePayment($response);
+        $firstReturn = $payment['status'] === StatusService::STATUS_CREATED;
+        if ($firstReturn) {
+            $this->updatePayment($response);
+        }
 
-        if (
-            $this->paymentAccepted($response) &&
-            !$this->statusService->coversOrderTotal($response->getRegisteredAmount())
-        ) {
-            $this->statusService->addMessage(
-                new Message("amount_mismatch", [$this->ipayId, number_format($response->getRegisteredAmount(), 2, '.', '')])
-            );
+        $status = $response->getStatus();
+        if (!$this->paymentAccepted($status)) {
+            if ($firstReturn) {
+                $this->statusService->update(
+                    $status === StatusService::STATUS_REVERSED ? StatusService::STATUS_DECLINED : $status,
+                    new Message("received_payment_with_error", [$this->getErrorMessage($response)])
+                );
+            }
+            throw new PaymentErrorException($this->getConsumerMessage($response));
+        }
+
+        if (!$this->statusService->coversOrderTotal($response->getRegisteredAmount())) {
+            if ($firstReturn) {
+                $this->statusService->addMessage(
+                    new Message("amount_mismatch", [$this->ipayId, number_format($response->getRegisteredAmount(), 2, '.', '')])
+                );
+            }
             throw new PaymentErrorException(
                 $this->statusService->translateMessage(new Message("amount_mismatch_customer"))
             );
         }
 
-        $message = new Message("received_payment_with_error", [$this->getErrorMessage($response)]);
-        if ($this->paymentAccepted($response)) {
-            $this->updateCardData($response);
-            $message = new Message("successful_created_payment", [$this->ipayId]);
-
-            if (strlen($response->getLoyId() ?? '')) {
+        $orderId = $this->statusService->getOrderId();
+        if ($firstReturn || ($this->paymentAccepted($payment['status']) && $this->paymentModel->needsPaidTransition($orderId, $this->ipayId))) {
+            if ($firstReturn && strlen($response->getLoyId() ?? '')) {
                 $this->statusService->addMessage(
                     new Message("successful_created_payment", [$response->getLoyId()])
                 );
             }
-
+            $this->statusService->update($status, new Message("successful_created_payment", [$this->ipayId]));
         }
 
-        $status = $response->getStatus();
-        if ($status === StatusService::STATUS_REVERSED) {
-            $status = StatusService::STATUS_DECLINED;
-        }
-        $this->statusService->update($status, $message);
-
-        if ($this->paymentAccepted($response)) {
-            $this->updateOrderTotals($response);
-        }
-
-        if (!$this->paymentAccepted($response)) {
-            throw new PaymentErrorException($this->getConsumerMessage($response));
+        if ($this->paymentModel->addOrderTotals($orderId, $response->getAmount(), $response->getLoyAmount())) {
+            $this->updateCardData($response);
         }
     }
 
@@ -79,16 +84,6 @@ class ReturnHandler
         }
         return $response->getCustomerError();
     }
-
-    private function updateOrderTotals(DetailResponse $response)
-    {
-        $this->paymentModel->addOrderTotals(
-            $this->statusService->getOrderId(),
-            $response->getAmount(),
-            $response->getLoyAmount()
-        );
-    }
-
 
     private function getConsumerMessage(DetailResponse $response)
     {
@@ -103,10 +98,10 @@ class ReturnHandler
         return $response->getCustomerError();
     }
 
-    private function paymentAccepted(DetailResponse $response)
+    private function paymentAccepted(string $status): bool
     {
         return in_array(
-            $response->getStatus(),
+            $status,
             array(
                 StatusService::STATUS_DEPOSITED,
                 StatusService::STATUS_APPROVED,
@@ -114,11 +109,18 @@ class ReturnHandler
         );
     }
 
+    /**
+     * Save the card used; a failure is only logged, because the payment is already accepted.
+     */
     private function updateCardData(DetailResponse $response)
     {
         $cardInfo = $response->getCardInfo();
         if (is_array($cardInfo)) {
-            $this->paymentModel->createCard(Encrypt::encryptCard($cardInfo));
+            try {
+                $this->paymentModel->createCard(Encrypt::encryptCard($cardInfo));
+            } catch (\Throwable $th) {
+                $this->logger->write((string) $th);
+            }
         }
     }
 

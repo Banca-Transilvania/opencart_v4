@@ -1,5 +1,6 @@
 <?php
 namespace Opencart\Catalog\Model\Extension\IpayOpencart\Payment;
+use BtIpay\Opencart\Order\OrderLock;
 use Opencart\System\Engine\Model;
 
 class BtIpay extends Model
@@ -71,29 +72,24 @@ class BtIpay extends Model
 	}
 
 	
+	/**
+	 * Save a card, or refresh the stored one when its ipay_id is already known.
+	 */
 	public function createCard(array $cardData)
 	{
-		unset($cardData["approvalCode"]);
-		$this->deleteCardByPan($cardData['pan']);
-		$cardData['status'] = self::CARD_STATUS_ENABLED;
+		$values = [$cardData['ipay_id'], $cardData['customer_id']];
+		$updates = [];
+		foreach (['pan', 'expiration', 'cardholderName'] as $field) {
+			$values[] = $cardData[$field] ?? '';
+			$updates[] = "`$field` = IF(`customer_id` = VALUES(`customer_id`) AND VALUES(`$field`) <> '', VALUES(`$field`), `$field`)";
+		}
 
-		$keys = implode(
-			",",
-			array_map(
-				function ($key) {
-					return "`" . $key . "`";
-				},
-				array_keys($cardData)
-			)
+		$this->db->query(
+			"INSERT INTO `" . DB_PREFIX . "bt_ipay_cards`
+				(`ipay_id`, `customer_id`, `pan`, `expiration`, `cardholderName`, `status`, `created_at`)
+			 VALUES (" . $this->formatValuesForInsert($values) . ", '" . self::CARD_STATUS_ENABLED . "', NOW())
+			 ON DUPLICATE KEY UPDATE " . implode(', ', $updates)
 		);
-
-		$dataString = implode(
-			",",
-			array_map(function ($field) {
-				return "'" . $this->db->escape($field) . "'";
-			}, $cardData)
-		);
-		$this->db->query("INSERT INTO `" . DB_PREFIX . "bt_ipay_cards` ( " . $keys . ", `created_at`) VALUES (" . $dataString . ", NOW())");
 	}
 
 	public function deleteCardById(int $id, int $customerId): bool
@@ -107,11 +103,6 @@ class BtIpay extends Model
 
 		return $qry->num_rows > 0;
 		
-	}
-
-	private function deleteCardByPan(string $pan)
-	{
-		$this->db->query("DELETE FROM `" . DB_PREFIX . "bt_ipay_cards` WHERE `pan` = '" . $this->db->escape(trim($pan)) . "'");
 	}
 
 	public function getPartialRefundStatus(): int
@@ -157,32 +148,62 @@ class BtIpay extends Model
         return $this->currency->convert($total, $orderCurrency, $baseCurrency);
     }
 
-	public function addOrderTotals(int $orderId, float $paymentTotal, float $loyTotal)
+	/** Only recover the latest payment on an order that has never reached a paid status. */
+	public function needsPaidTransition(int $orderId, string $ipayId): bool
 	{
-        $orderCurrency = $this->getOrderCurrency($orderId);
-
-		$totals = [
-			[
-				'extension' => 'ipay_opencart',
-                'code' => 'bt_ipay',
-                'title' => 'BT iPay Total(currency)',
-                'value' => $this->totalBaseCurrency($orderCurrency, $paymentTotal),
-                'sort_order' => 10
-			]
-		];
-		if ($loyTotal > 0) {
-			$totals[] = [
-                'extension' => 'ipay_opencart',
-                'code' => 'bt_ipay_loy',
-                'title' => 'BT iPay Total(loyalty points)',
-                'value' => $this->totalBaseCurrency($orderCurrency, $loyTotal),
-                'sort_order' => 11
-            ];
+		$order = $this->getOrder($orderId);
+		if (!isset($order['order_status_id']) || (int) $order['order_status_id'] !== (int) $this->getConfig('statusCreated')) {
+			return false;
 		}
 
-		foreach ($totals as $total) {
-			$this->db->query("INSERT INTO `" . DB_PREFIX . "order_total` SET `order_id` = '" . (int)$orderId . "', `extension` = '" . $this->db->escape($total['extension']) . "', `code` = '" . $this->db->escape($total['code']) . "', `title` = '" . $this->db->escape($total['title']) . "', `value` = '" . (float)$total['value'] . "', `sort_order` = '" . (int)$total['sort_order'] . "'");
+		$latest = $this->db->query(
+			"SELECT `ipay_id` FROM `" . DB_PREFIX . "bt_ipay_payments`
+			 WHERE `order_id` = " . $orderId . " ORDER BY `id` DESC LIMIT 1"
+		);
+		if (($latest->row['ipay_id'] ?? null) !== $ipayId) {
+			return false;
 		}
+
+		$approved = (int) $this->getConfig('statusApproved');
+		$deposited = (int) $this->getConfig('statusDeposited');
+		$history = $this->db->query(
+			"SELECT 1 FROM `" . DB_PREFIX . "order_history`
+			 WHERE `order_id` = " . $orderId . " AND `order_status_id` IN ($approved, $deposited) LIMIT 1"
+		);
+
+		return !$history->num_rows;
+	}
+
+	/** Repair missing totals and return whether this is the first card total. */
+	public function addOrderTotals(int $orderId, float $paymentTotal, float $loyTotal): bool
+	{
+		$rows = $this->db->query(
+			"SELECT `code` FROM `" . DB_PREFIX . "order_total`
+			 WHERE `order_id` = " . $orderId . " AND `code` IN ('bt_ipay', 'bt_ipay_loy')"
+		);
+		$existing = array_column($rows->rows, 'code');
+		$addCard = !in_array('bt_ipay', $existing, true);
+		$addLoyalty = $loyTotal > 0 && !in_array('bt_ipay_loy', $existing, true);
+		if (!$addCard && !$addLoyalty) {
+			return false;
+		}
+
+		$currency = $this->getOrderCurrency($orderId);
+		$values = [];
+		if ($addCard) {
+			$amount = $this->totalBaseCurrency($currency, $paymentTotal);
+			$values[] = "($orderId, 'ipay_opencart', 'bt_ipay', 'BT iPay Total(currency)', $amount, 10)";
+		}
+		if ($addLoyalty) {
+			$amount = $this->totalBaseCurrency($currency, $loyTotal);
+			$values[] = "($orderId, 'ipay_opencart', 'bt_ipay_loy', 'BT iPay Total(loyalty points)', $amount, 11)";
+		}
+
+		$this->db->query(
+			"INSERT INTO `" . DB_PREFIX . "order_total` (`order_id`, `extension`, `code`, `title`, `value`, `sort_order`)
+			 VALUES " . implode(', ', $values)
+		);
+		return $addCard;
 	}
 
 	public function getEnabledCustomerCards(int $customerId):array 
@@ -281,7 +302,7 @@ class BtIpay extends Model
 
 	public function getOrderId(string $ipayId): ?int
 	{
-		$qry = $this->db->query("SELECT `order_id` FROM `" . DB_PREFIX . "bt_ipay_payments` WHERE `ipay_id` = '" . $this->db->escape($ipayId) . "' AND `status` = 'CREATED' LIMIT 1");
+		$qry = $this->db->query("SELECT `order_id` FROM `" . DB_PREFIX . "bt_ipay_payments` WHERE `ipay_id` = '" . $this->db->escape($ipayId) . "' LIMIT 1");
 
 		if ($qry->num_rows && isset($qry->row["order_id"]) && is_scalar($qry->row["order_id"])) {
 			return (int) $qry->row["order_id"];
@@ -367,6 +388,11 @@ class BtIpay extends Model
 	{
 		$this->load->model('checkout/order');
 		return $this->model_checkout_order->addHistory($order_id, $order_status_id, $comment);
+	}
+
+	public function withOrderLock(int $orderId, callable $process)
+	{
+		return OrderLock::run($this->db, $orderId, $process);
 	}
 
 	public function getOrderTotal(int $orderId): float

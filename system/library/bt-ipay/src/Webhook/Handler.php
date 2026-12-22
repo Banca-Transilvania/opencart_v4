@@ -57,6 +57,24 @@ class Handler
 		}
 
 		$orderId = isset($payment['order_id']) ? (int) $payment['order_id'] : null;
+		if ($orderId === null) {
+			throw new \Exception('Cannot not determine order id');
+		}
+
+		$this->paymentModel->withOrderLock($orderId, function () use ($ipayId, $paymentStatus, $orderId) {
+			$this->process($ipayId, $paymentStatus, $orderId);
+		});
+	}
+
+	/**
+	 * Apply the callback. Runs under the order lock, so the payment is read again here.
+	 */
+	private function process(string $ipayId, string $paymentStatus, int $orderId): void
+	{
+		$payment = $this->getPaymentByiPayId();
+		if ((int) ($payment['order_id'] ?? 0) !== $orderId) {
+			throw new \Exception('Payment no longer belongs to the locked order');
+		}
 		$isLoy = isset($payment['loy_id']) && $payment['loy_id'] === $this->getIpayId();
 
 		// Row is always keyed by the main (card) ipay_id, even on a loyalty
@@ -64,10 +82,6 @@ class Handler
 		$rowIpayId = (isset($payment['ipay_id']) && is_string($payment['ipay_id']))
 			? $payment['ipay_id']
 			: $ipayId;
-
-		if ($orderId === null) {
-			throw new \Exception('Cannot not determine order id');
-		}
 
 		if ($paymentStatus === StatusService::STATUS_REFUNDED) {
 			$isFullRefunded = $this->addRefund($payment);

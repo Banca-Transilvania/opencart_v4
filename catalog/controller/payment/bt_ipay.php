@@ -2,6 +2,7 @@
 namespace Opencart\Catalog\Controller\Extension\IpayOpencart\Payment;
 
 use Opencart\System\Engine\Controller;
+use BtIpay\Opencart\Order\LockUnavailable;
 use BtIpay\Opencart\Payment\PaymentErrorException;
 use Bt_Ipay;
 class BtIpay extends Controller
@@ -60,24 +61,31 @@ class BtIpay extends Controller
     public function finish()
     {
         $this->load->language('extension/ipay_opencart/payment/bt_ipay');
-        if (
-            !isset($this->request->get['orderId']) ||
-            !is_string($this->request->get['orderId'])
-        ) {
-            $this->redirectToFailed($this->language->get('missing_return_order_number'));
+        $ipayId = $this->request->get['orderId'] ?? null;
+        if (!is_string($ipayId) || $ipayId === '') {
+            return $this->redirectToFailed($this->language->get('missing_return_order_number'));
         }
+
+        $currentOrder = false;
         try {
-            $this->getLib()->finishPayment(
-                $this->getModel(),
-                $this->request->get['orderId'],
-                $this->config->get('config_language_admin')
-            );
+            $model = $this->getModel();
+            $activeOrder = $this->session->data['order_id'] ?? null;
+            $currentOrder = $activeOrder !== null && $model->getOrderId($ipayId) === (int) $activeOrder;
+            $this->getLib()->finishPayment($model, $ipayId, $this->config->get('config_language_admin'));
+        } catch (LockUnavailable $th) {
+            return $this->retryLater();
         } catch (PaymentErrorException $th) {
-            $this->redirectToFailed(
-                $this->language->get('failed_payment_with_message') . $th->getMessage()
+            return $this->redirectToFailed(
+                $this->language->get('failed_payment_with_message') . $th->getMessage(),
+                $currentOrder
             );
         } catch (\Throwable $th) {
-            $this->redirectToFailed($this->language->get('failed_to_process_return'));
+            return $this->redirectToFailed($this->language->get('failed_to_process_return'), $currentOrder);
+        }
+
+        if ($activeOrder !== null && !$currentOrder) {
+            $this->flash('previous_payment_accepted');
+            return $this->response->redirect($this->url->link('checkout/cart', '', true));
         }
         $this->response->redirect($this->url->link('checkout/success', '', true));
     }
@@ -339,14 +347,27 @@ class BtIpay extends Controller
 
     public function callback()
     {
-        $wasProcessed = $this->getLib()->callback(
-            $this->getModel(),
-            $this->config->get('config_language_admin')
-        );
+        try {
+            $wasProcessed = $this->getLib()->callback(
+                $this->getModel(),
+                $this->config->get('config_language_admin')
+            );
+        } catch (LockUnavailable $th) {
+            return $this->retryLater();
+        }
 
         if (!$wasProcessed) {
             header('HTTP/1.1 400 Bad Request', true, 400);
         }
+    }
+
+    private function retryLater(): void
+    {
+        $this->load->language('extension/ipay_opencart/payment/bt_ipay');
+        $this->response->addHeader('HTTP/1.1 503 Service Unavailable');
+        $this->response->addHeader('Retry-After: 5');
+        $this->response->addHeader('Cache-Control: no-store');
+        $this->response->setOutput($this->language->get('payment_processing'));
     }
 
     /**
@@ -385,11 +406,11 @@ class BtIpay extends Controller
      *
      * @return void
      */
-    private function redirectToFailed(string $message)
+    private function redirectToFailed(string $message, bool $currentOrder = false)
     {
         $this->session->data['bt_flash_error'] = $message;
         
-        if (isset($this->session->data['order_id'])) {
+        if ($currentOrder) {
 			$this->cart->clear();
 			unset($this->session->data['order_id']);
 		}

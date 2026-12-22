@@ -3,6 +3,9 @@
 $_['label_want_new_card'] = 'I want to pay with a new card';
 $_['label_select_new_card'] = 'Select saved card';
 $_['label_save_card'] = 'Save my card for future uses';
+$_['payment_processing'] = 'Your payment is still being processed. Refresh this page in a few seconds. Do not pay again.';
+$_['previous_payment_accepted'] = 'Payment for a previous order was accepted. Your current cart is unchanged.';
+$_['missing_return_order_number'] = 'The payment reference is missing.';
 $_['failed_to_process_return'] = 'Could not process payment';
 $_['failed_payment_with_message'] = 'Could not create payment: ';
 $_['add_new_card'] = 'Add new card';
