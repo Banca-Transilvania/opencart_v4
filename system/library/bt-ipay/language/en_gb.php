@@ -8,6 +8,7 @@ return [
     'fully_captured_amount' => 'Successfully captured amount %s',
     'fully_refunded_amount' => 'Successfully refunded amount %s',
     'partial_refunded_amount' => 'Successfully refunded amount partial amount %s',
+    'order_locked' => 'This order is being updated by another request. Nothing was sent to the bank. Refresh the page and try again.',
     'invalid_payment_status' => 'Invalid payment status',
     'partial_cancel' => 'Successfully cancel authorization %s',
     'fully_cancel' => 'Successfully cancel authorization/s',

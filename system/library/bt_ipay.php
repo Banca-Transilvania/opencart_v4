@@ -9,6 +9,7 @@ use BtIpay\Opencart\Card\Encrypt;
 use BtIpay\Opencart\Payment\Handler;
 use BtIpay\Opencart\Payment\Payload;
 use BtIpay\Opencart\Payment\CofPayload;
+use BtIpay\Opencart\Order\LockUnavailable;
 use BtIpay\Opencart\Order\StatusService;
 use BtIpay\Opencart\Payment\ReturnHandler;
 use BtIpay\Opencart\Cancel\Result as CancelResult;
@@ -105,16 +106,18 @@ class Bt_Ipay
             throw new \Exception("Could not find payment");
         }
         try {
-            $languageService = new Language($language);
-            $config = new Config($paymentModel, $language);
+            $paymentModel->withOrderLock($orderId, function () use ($paymentModel, $language, $orderId, $ipayId) {
+                $payment = $paymentModel->getPaymentStatuses($ipayId);
+                if ($payment === null) {
+                    throw new \Exception("Could not find payment");
+                }
 
-            $statusService = new StatusService($paymentModel, $config, $languageService, $orderId);
-            $client = new Client($config);
-            return (new ReturnHandler($paymentModel, $statusService, $ipayId))
-                ->handle(
-                    $client->getPayment($ipayId)
-                );
-
+                $config = new Config($paymentModel, $language);
+                $statusService = new StatusService($paymentModel, $config, new Language($language), $orderId);
+                $client = new Client($config);
+                $handler = new ReturnHandler($paymentModel, $statusService, $ipayId, $this->logger);
+                $handler->handle($client->getPayment($ipayId), $payment);
+            });
         } catch (\Throwable $th) {
             $this->logger->write((string) $th);
             throw $th;
@@ -136,15 +139,21 @@ class Bt_Ipay
             $client = new Client($config);
             $captureResult = new CaptureResult();
 
-            $paymentData = $paymentModel->getPaymentByOrderId($orderId);
+            // Lock first: a busy order must stop the action before it reaches the bank.
+            return $paymentModel->withOrderLock($orderId, function () use ($paymentModel, $languageService, $statusService, $client, $captureResult, $orderId, $amount) {
+                $paymentData = $paymentModel->getPaymentByOrderId($orderId);
 
-            if ($paymentData === null) {
-                return ["error" => true, "message" => $languageService->get('missing_payment_data')];
-            }
+                if ($paymentData === null) {
+                    return ["error" => true, "message" => $languageService->get('missing_payment_data')];
+                }
 
-            (new CaptureService($captureResult, $this->logger, $client))->capture((string)$paymentData['ipay_id'], $amount);
-            return (new CaptureHandler($paymentModel, $statusService, $orderId, (string)$paymentData['ipay_id']))->handle($captureResult);
+                (new CaptureService($captureResult, $this->logger, $client))->capture((string)$paymentData['ipay_id'], $amount);
+                return (new CaptureHandler($paymentModel, $statusService, $orderId, (string)$paymentData['ipay_id']))->handle($captureResult);
+            });
 
+        } catch (LockUnavailable $th) {
+            $this->logger->write((string) $th);
+            return ["error" => true, "message" => $languageService->get('order_locked')];
         } catch (\Throwable $th) {
             $this->logger->write((string) $th);
             return ["error" => true, "message" => $th->getMessage()];
@@ -166,15 +175,21 @@ class Bt_Ipay
             $client = new Client($config);
             $cancelResult = new CancelResult();
 
-            $paymentData = $paymentModel->getPaymentByOrderId($orderId);
+            // Lock first: a busy order must stop the action before it reaches the bank.
+            return $paymentModel->withOrderLock($orderId, function () use ($paymentModel, $languageService, $statusService, $client, $cancelResult, $orderId) {
+                $paymentData = $paymentModel->getPaymentByOrderId($orderId);
 
-            if ($paymentData === null) {
-                return ["error" => true, "message" => $languageService->get('missing_payment_data')];
-            }
+                if ($paymentData === null) {
+                    return ["error" => true, "message" => $languageService->get('missing_payment_data')];
+                }
 
-            (new CancelService($cancelResult, $this->logger, $client))->cancel((string)$paymentData['ipay_id']);
-            return (new CancelHandler($paymentModel, $statusService, $orderId, (string)$paymentData['ipay_id']))->handle($cancelResult);
+                (new CancelService($cancelResult, $this->logger, $client))->cancel((string)$paymentData['ipay_id']);
+                return (new CancelHandler($paymentModel, $statusService, $orderId, (string)$paymentData['ipay_id']))->handle($cancelResult);
+            });
 
+        } catch (LockUnavailable $th) {
+            $this->logger->write((string) $th);
+            return ["error" => true, "message" => $languageService->get('order_locked')];
         } catch (\Throwable $th) {
             $this->logger->write((string) $th);
             return ["error" => true, "message" => $th->getMessage()];
@@ -197,21 +212,27 @@ class Bt_Ipay
             $client = new Client($config);
             $refundResult = new RefundResult();
 
-            $paymentData = $paymentModel->getPaymentByOrderId($orderId);
+            // Lock first: a busy order must stop the action before it reaches the bank.
+            return $paymentModel->withOrderLock($orderId, function () use ($paymentModel, $languageService, $statusService, $client, $refundResult, $orderId, $amount) {
+                $paymentData = $paymentModel->getPaymentByOrderId($orderId);
 
-            if ($paymentData === null) {
-                return ["error" => true, "message" => $languageService->get('missing_payment_data')];
-            }
+                if ($paymentData === null) {
+                    return ["error" => true, "message" => $languageService->get('missing_payment_data')];
+                }
 
-            $ipayId = (string)$paymentData['ipay_id'];
+                $ipayId = (string)$paymentData['ipay_id'];
 
-            $refundService = new RefundService($refundResult, $this->logger, $client);
+                $refundService = new RefundService($refundResult, $this->logger, $client);
 
-            $refundService->refund($ipayId, $amount);
-            $refundService->getRefundState($ipayId, $paymentData['loy_id']);
+                $refundService->refund($ipayId, $amount);
+                $refundService->getRefundState($ipayId, $paymentData['loy_id']);
 
-            return (new RefundHandler($paymentModel, $statusService, $orderId, $ipayId))->handle($refundResult);
+                return (new RefundHandler($paymentModel, $statusService, $orderId, $ipayId))->handle($refundResult);
+            });
 
+        } catch (LockUnavailable $th) {
+            $this->logger->write((string) $th);
+            return ["error" => true, "message" => $languageService->get('order_locked')];
         } catch (\Throwable $th) {
             $this->logger->write((string) $th);
             return ["error" => true, "message" => $th->getMessage()];
@@ -314,6 +335,8 @@ class Bt_Ipay
             $jwt = $this->getJWT($paymentModel);
             (new WebhookHandler($jwt, $paymentModel, $language, null, $this->logger))->handle();
             return true;
+        } catch (LockUnavailable $th) {
+            throw $th;
         } catch (\Throwable $th) {
             $this->logger->write((string) $th);
             return false;
